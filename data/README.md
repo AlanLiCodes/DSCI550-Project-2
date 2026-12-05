@@ -1,6 +1,7 @@
 # Data directory (not committed)
 
-Place the competition files here after downloading them from Zindi:
+Download steps for the Zindi competition files and the VTUAD recordings are under
+**Getting the data** in the top-level README. Once downloaded, this folder looks like:
 
 ```
 data/
@@ -8,7 +9,7 @@ data/
     acoustics/*.parquet           # one file per station: site, recorder, t, dur, TOL_<f> ...
     stations.csv, recorders.csv, DATA_DICTIONARY.md
   Test.csv                        # 1,500 rows: ID + 375 cols mMM_TOL_<f> -- inference only
-  SampleSubmission.csv
+  SampleSubmission.csv            # optional: only used by --sample-submission
   references/
     vtuad/                        # scripts/convert_vtuad.py output: clips.csv, vessel/, background/
                                   # VTUAD v1.3.2 (Yuan et al., doi:10.5281/zenodo.23037895, CC BY 4.0,

@@ -17,13 +17,60 @@ pip install -e ".[dev]"     # also: pip install pyarrow (parquet)
 pytest                      # 45 tests (the CNN test needs PyTorch)
 ```
 
-Data layout (nothing under `data/` or `outputs/` is committed):
+## Getting the data
+
+Nothing under `data/` or `outputs/` is committed (size and licence terms), so download the
+data before running anything. Run the commands below from the repo folder.
+
+### 1. Competition files (Zindi)
+
+1. Sign in at [zindi.africa](https://zindi.africa), find the **Underwater Vessel Noise Challenge**
+   under Competitions and join it, accepting its rules, to unlock the data.
+2. On the challenge's **Data** tab, download `Test.csv`, `South_African_Real_Acoustics.zip`
+   (about 95 MB) and, optionally, `SampleSubmission.csv`.
+3. Move them into `data/` and unzip the archive **into its own folder**. The zip has no
+   top-level folder, so a plain unzip spills its files straight into `data/`.
+
+```bash
+mv ~/Downloads/Test.csv data/                      # and SampleSubmission.csv, if downloaded
+unzip ~/Downloads/South_African_Real_Acoustics.zip -d data/South_African_Real_Acoustics
+(cd data/South_African_Real_Acoustics && shasum -a 256 -c SHA256SUMS.txt)   # Linux: sha256sum -c; every line should say OK
+```
+
+The South African data are under the challenge's data-use terms and must not be redistributed.
+
+### 2. VTUAD ship recordings (Zenodo, about 30 GB)
+
+The real vessel passages come from VTUAD v1.3.2 (Yuan et al.,
+[doi:10.5281/zenodo.23037895](https://doi.org/10.5281/zenodo.23037895), CC BY 4.0, from Ocean
+Networks Canada). They are needed for every VTUAD run, including the v6 submission. Without
+`--refs-vtuad`, the pipeline uses synthetic ships instead.
+
+1. Open the Zenodo record and download the 42 audio and metadata files listed in
+   `scripts/setup_vtuad.sh` (about 30 GB) into `~/Downloads`. A browser download is fine.
+2. Make a folder outside the repo for them, copy the setup script into it and run it. It checks
+   every file's MD5, moves it out of `~/Downloads`, rebuilds the split vessel archive and unzips
+   the audio. Re-run it until it reports all 42 files verified. If the downloads are somewhere
+   else, prefix the command with `SRC=<that folder>`.
+3. Convert the audio into minute-by-band references. Re-running skips clips already converted.
+
+```bash
+mkdir -p ~/vtuad && cp scripts/setup_vtuad.sh ~/vtuad/
+bash ~/vtuad/setup_vtuad.sh
+python scripts/convert_vtuad.py --vtuad-dir ~/vtuad --out data/references/vtuad
+```
+
+This gives 482 usable vessel passages from 172 ships. After conversion the pipeline reads only
+`data/references/vtuad` (about 3 MB), so the zips in `~/vtuad/raw` can be deleted to free about 30 GB.
+
+### 3. Check the layout
 
 ```
 data/
-  South_African_Real_Acoustics/   # unzipped: acoustics/*.parquet, stations.csv, recorders.csv, DATA_DICTIONARY.md
+  South_African_Real_Acoustics/   # acoustics/*.parquet (10 stations), stations.csv, recorders.csv, DATA_DICTIONARY.md
   Test.csv                         # 1,500 rows: ID + 375 cols m01_TOL_31.6 .. m15_TOL_7943.3
-  SampleSubmission.csv
+  SampleSubmission.csv             # optional: only used by --sample-submission
+  references/vtuad/                # clips.csv, vessel/, background/
 ```
 
 ## Workflow
@@ -32,15 +79,17 @@ data/
 # 1. Data check: schema, cadence per recorder, windows per station, test missingness and levels
 python scripts/inspect_data.py --records data/South_African_Real_Acoustics --test data/Test.csv
 
-# 2. Full run (about 5 min, 2.4 GB peak on 2 CPUs)
+# 2. Full run with synthetic ships (about 5 min, 2.4 GB peak on 2 CPUs);
+#    drop --sample-submission if you did not download SampleSubmission.csv
 python scripts/run_pipeline.py --records data/South_African_Real_Acoustics --test data/Test.csv \
     --sample-submission data/SampleSubmission.csv --loso --ablations --source-shift --out outputs/run1
 
-# 3. VTUAD references: download the record's audio + metadata from Zenodo, then
-bash scripts/setup_vtuad.sh          # copy next to where the data should live; verifies MD5s, unzips
-python scripts/convert_vtuad.py --vtuad-dir <vtuad dir> --out data/references/vtuad
+# 3. Runs with real VTUAD ships (needs Getting the data, step 2)
 python scripts/run_pipeline.py ... --refs-vtuad data/references/vtuad [--stretch-max 4]
 ```
+
+The command for our best submission (v6, per-cell CNN) is under
+[False positives and the per-cell CNN (v6)](#false-positives-and-the-per-cell-cnn-v6).
 
 `--synthetic` runs everything on stand-in data. Useful flags:
 
