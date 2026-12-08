@@ -47,13 +47,13 @@ def main():
     # ---- 1. score: train-split model on held-out days and vessels --------------
     rule("1. Score on held-out mixtures (days and vessels never seen in training)")
     t0 = time.perf_counter()
-    ev = ModelBundle.load(d / "eval_model.pkl")
+    ev = ModelBundle.load(d / "eval_model.pkl")  # trained on the train split only, so this score is fair
     h = np.load(d / "holdout.npz", allow_pickle=True)
     X, y, station = h["X"], h["y"], h["station"]
     meta = pd.DataFrame({"station": station, "day": pd.to_datetime(h["day"])})
     p = ev.predict(X, meta)
     rmse = float(np.sqrt(np.mean((p - y) ** 2)))
-    const = float(np.sqrt(np.mean((y.mean() - y) ** 2)))
+    const = float(np.sqrt(np.mean((y.mean() - y) ** 2)))  # baseline: always predict the mean share
     print(f"model: {ev.name} ({ev.info.get('trained_on')}), {len(y):,} held-out windows, {time.perf_counter() - t0:.1f}s")
     print(f"  score (1 - RMSE)   {1 - rmse:.4f}")
     print(f"  RMSE               {rmse:.4f}")
@@ -68,7 +68,7 @@ def main():
     # ---- 2. predict the competition test windows -------------------------------
     rule("2. Predict the test windows")
     t0 = time.perf_counter()
-    model = ModelBundle.load(d / "model.pkl")
+    model = ModelBundle.load(d / "model.pkl")  # the submission model (all non-buffer days)
     X_test, meta_test, id_col = load_test(args.test)
     share = model.predict(X_test, meta_test)
     secs = time.perf_counter() - t0

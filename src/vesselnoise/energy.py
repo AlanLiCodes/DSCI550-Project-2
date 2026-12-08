@@ -42,8 +42,8 @@ def share_from_parts(added_lin, mixture_lin, observed=None, axis=(-2, -1)):
     """Label = summed added energy / summed mixture energy over observed cells."""
     if observed is None:
         observed = ~np.isnan(mixture_lin)
-    num = masked_sum(added_lin, observed, axis=axis)
-    den = masked_sum(mixture_lin, observed, axis=axis)
+    num = masked_sum(added_lin, observed, axis=axis)  # added (ship) energy
+    den = masked_sum(mixture_lin, observed, axis=axis)  # total (background + ship) energy
     with np.errstate(invalid="ignore", divide="ignore"):
         share = np.where(den > 0, num / den, 0.0)
     return np.clip(share, 0.0, 1.0)

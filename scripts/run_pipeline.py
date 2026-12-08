@@ -148,7 +148,7 @@ def main():
     t_start = time.time()
     np.random.seed(args.seed)
 
-    # ---- data ----------------------------------------------------------------
+    # ---- 1. data: training archive + Test.csv (Test.csv is only used for prediction) ----
     hidden_labels = None
     X_test = meta_test = None
     id_name = "ID"
@@ -180,24 +180,29 @@ def main():
         "busy_atb_range_db": tuple(float(v) for v in args.busy_atb.split(",")),
     }
 
+    # 2. Mask recorder start-up spikes (first minute after a gap reads 18-36 dB high)
     if not args.no_mask_transients and "timestamp" in records:
         records, transients = mask_run_start_transients(records)
         flagged = transients[transients["masked_positions"].map(len) > 0]
         transients.to_csv(out / "run_start_transients.csv", index=False)
         print(f"[transients] masked start-up minutes for {len(flagged)} recorders: "
               + ", ".join(f"{r.recorder[:24]} {r.masked_positions}" for r in flagged.itertuples()))
+    # 3. Cut clean records into 15-minute background windows
     X_bg, meta_bg = build_windows(records)
     print(f"[windows] {len(X_bg)} background windows from {meta_bg['station'].nunique()} stations")
+    # 4. Load the real ship passages (VTUAD)
     refs = load_refs(args)
 
     # ---- main blocked evaluation ----------------------------------------------
     n_mix = {"train": args.n_train, "val": args.n_val, "test": args.n_test}
     cnn_kwargs = {"epochs": args.cnn_epochs, "width": args.cnn_width} if (args.cnn or args.final_model in ("cnn", "ensemble_gb_cnn")) else None
+    # 5. Split by day and by ship FIRST, then build labelled mixtures + features
     exp = build_experiment(
         X_bg, meta_bg, refs, n_mix, seed=args.seed, p_zero=args.p_zero, station_aware=args.station_aware, mix_kwargs=mix_kwargs,
         hard_negatives=args.hard_negatives, with_cells=cnn_kwargs is not None,
     )
     print("[split]", json.dumps(exp.log))
+    # 6. Train every model and score it on held-out mixtures (1 - RMSE)
     results, preds, fitted = evaluate_models(exp, seed=args.seed, fast=args.fast, drop_families=drop, cnn_kwargs=cnn_kwargs)
     results.to_csv(out / "results.csv", index=False)
     show = ["model", "split", "score", "rmse", "mae", "bias", "ci_lo", "ci_hi", "roc_auc", "pr_auc", "fit_s"]
@@ -258,6 +263,7 @@ def main():
         final = args.final_model if args.final_model != "auto" else summary.get("best_by_loso", best_val)
         if final in ("constant", "presence_logreg"):
             final = "hist_gb"
+        # 7. Retrain the final model on all non-buffer days, then predict Test.csv
         keep = exp.bg_split != "buffer"
         parts = []
         share, score = fit_final_and_predict(
@@ -272,6 +278,7 @@ def main():
         if args.sample_submission:
             ss = pd.read_csv(args.sample_submission)
             sub = ss[[ss.columns[0]]].merge(sub.rename(columns={id_name: ss.columns[0]}), on=ss.columns[0], how="left")[ss.columns]
+        # 8. Sanity checks before writing: unique IDs, finite values in [0, 1]
         assert sub[id_name].is_unique and len(sub) == len(X_test)
         assert np.isfinite(sub[[config.TARGET_SHARE, config.TARGET_SCORE]].to_numpy()).all()
         assert sub[[config.TARGET_SHARE, config.TARGET_SCORE]].stack().between(0, 1).all()

@@ -16,6 +16,7 @@ def chronological_split(meta: pd.DataFrame, fracs=(0.6, 0.2, 0.2), buffer_days: 
     """
     labels = np.full(len(meta), "buffer", dtype=object)
     days = pd.to_datetime(meta["day"]).dt.normalize()
+    # Per station: oldest 60% of days -> train, next 20% -> val, last 20% -> test
     for s in meta["station"].unique():
         m = (meta["station"] == s).to_numpy()
         ud = np.sort(days[m].unique())
@@ -32,9 +33,9 @@ def chronological_split(meta: pd.DataFrame, fracs=(0.6, 0.2, 0.2), buffer_days: 
             if i < c1:
                 day_label[d] = "train"
             elif i < c2:
-                day_label[d] = "buffer" if i < c1 + buffer_days else "val"
+                day_label[d] = "buffer" if i < c1 + buffer_days else "val"  # first val day is a buffer
             else:
-                day_label[d] = "buffer" if i < c2 + buffer_days else "test"
+                day_label[d] = "buffer" if i < c2 + buffer_days else "test"  # first test day is a buffer
         labels[m] = days[m].map(day_label).to_numpy()
     return labels
 
@@ -57,6 +58,7 @@ def assign_reference_splits(refs, fracs=(0.6, 0.2, 0.2), seed: int = config.SEED
         c1, c2 = int(round(fracs[0] * n)), int(round((fracs[0] + fracs[1]) * n))
         for i, g in enumerate(groups):
             group_split[g] = "train" if i < c1 else ("val" if i < c2 else "test")
+    # Every clip of one ship (same MMSI) lands in the same split
     return {r.vessel_id: group_split[r.group] for r in refs}
 
 

@@ -68,7 +68,7 @@ def standardise(df: pd.DataFrame, schema: Schema | None = None, min_duration_s: 
     vals = df[schema.band_cols].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float, copy=True)
     if schema.units == "linear":
         vals = lin_to_db(vals)
-    mask_invalid_levels(vals)
+    mask_invalid_levels(vals)  # outside 20-200 dB -> NaN (e.g. -156 dB sentinels)
 
     if schema.quality:
         bad = ~_is_good_quality(df[schema.quality])
@@ -76,12 +76,12 @@ def standardise(df: pd.DataFrame, schema: Schema | None = None, min_duration_s: 
         out["quality_ok"] = ~bad
     if schema.duration and min_duration_s is not None:
         dur = pd.to_numeric(df[schema.duration], errors="coerce").to_numpy()
-        vals[~(dur >= min_duration_s)] = np.nan
+        vals[~(dur >= min_duration_s)] = np.nan  # partial minutes (< 55 s) -> NaN
 
     out[BAND_COLS] = vals.astype(np.float32)
     if "timestamp" in out and "window_id" not in out:
         keys = [c for c in ["station", "recorder", "timestamp"] if c in out]
-        out = out.drop_duplicates(keys, keep="first")
+        out = out.drop_duplicates(keys, keep="first")  # one row per recorder-minute
     return out, schema
 
 

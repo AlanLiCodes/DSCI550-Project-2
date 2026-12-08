@@ -70,6 +70,7 @@ def place_reference(
         ref = Reference(ref.vessel_id, ref.source, lin_s, rng_s, ref.spreading, ref.group)
     broadband = np.nansum(ref.lin, axis=1)
     peak = int(np.nanargmax(broadband))
+    # Crop around the passage's loudest minute, keeping the peak inside the window
     peak_pos = int(rng.integers(peak_margin, minutes - peak_margin))
     start = peak - peak_pos
 
@@ -81,6 +82,7 @@ def place_reference(
     r_ref[ok] = ref.range_m[src[ok]]
 
     cpa_ref = float(np.nanmin(ref.range_m))
+    # Move the ship to a new closest approach (50 m - 5 km) and re-apply propagation loss
     cpa_new = _loguniform(rng, *cpa_range_m)
     k_new = float(rng.uniform(*spreading_range))
     along2 = np.clip(np.nan_to_num(r_ref, nan=cpa_ref) ** 2 - cpa_ref**2, 0.0, None)
@@ -103,10 +105,11 @@ def mix_one(bg_db: np.ndarray, added_lin: np.ndarray, atb_db: float):
     b_sum = masked_sum(bg_lin, observed)
     if a_sum <= 0 or b_sum <= 0:
         return bg_db.copy(), np.zeros_like(added_lin), 0.0
+    # Scale the ship so its energy / background energy = the chosen ATB ratio
     scale = (b_sum * 10.0 ** (atb_db / 10.0)) / a_sum
     add = added_lin * scale
-    mix_lin = np.where(observed, bg_lin + add, np.nan)
-    share = float(share_from_parts(add, mix_lin, observed, axis=None))
+    mix_lin = np.where(observed, bg_lin + add, np.nan)  # add in linear energy, not dB
+    share = float(share_from_parts(add, mix_lin, observed, axis=None))  # exact label
     return lin_to_db(mix_lin), add, share
 
 
@@ -222,6 +225,7 @@ def make_mixtures(
     else:
         bg_idx = rng.choice(len(X_bg), size=n, p=w / w.sum())
     for i, b in enumerate(bg_idx):
+        # Background augmentation: drop minutes, random gain/tilt, extra ship counted as background
         bg = drop_minutes(np.asarray(X_bg[b], dtype=float), rng, *minute_dropout)
         row = {"bg_index": int(b), "vessel_id": None, "source": None, "atb_db": np.nan, "cpa_m": np.nan, "busy": 0}
         if gain_db > 0 or bg_tilt_db > 0:
@@ -229,18 +233,19 @@ def make_mixtures(
         if busy_refs and busy_p > 0 and rng.random() < busy_p:
             bg, _ = add_busy_vessel(bg, busy_refs, rng, busy_atb_range_db, **place_kwargs)
             row["busy"] = 1
-        if not refs or rng.random() < p_zero:
+        if not refs or rng.random() < p_zero:  # 20% of windows get no ship (label 0)
             X[i] = bg
         else:
             ref = refs[int(rng.integers(len(refs)))]
             added, info = place_reference(ref, rng, minutes=minutes, **place_kwargs)
             if ref_tilt_db > 0 or ref_jitter_db > 0:
                 added = added * db_to_lin(gain_tilt_db(rng, 0.0, ref_tilt_db, ref_jitter_db))[None, :]
+            # Addition level drawn from -20 to +5 dB
             atb = float(atb_sampler(rng)) if atb_sampler else float(rng.uniform(*atb_range_db))
             X[i], add_i, y[i] = mix_one(bg, added, atb)
             if return_cells:
                 with np.errstate(invalid="ignore", divide="ignore"):
-                    cells[i] = add_i / db_to_lin(X[i])
+                    cells[i] = add_i / db_to_lin(X[i])  # per-cell ship fraction (CNN target)
             present[i] = int(y[i] > 0)
             row.update(vessel_id=ref.vessel_id, source=ref.source, atb_db=atb, cpa_m=info["cpa_m"])
         rows.append(row)

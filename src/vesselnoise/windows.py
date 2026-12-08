@@ -34,8 +34,9 @@ def run_start_transients(df: pd.DataFrame, threshold_db: float = 6.0, max_pos: i
         with np.errstate(invalid="ignore"):
             bb = lin_to_db(np.nanmean(lin, axis=1))
         step = d["timestamp"].diff().dt.total_seconds().div(60.0).to_numpy()
-        run = np.cumsum(~(step == 1.0))
+        run = np.cumsum(~(step == 1.0))  # a new run starts after any gap
         pos = pd.Series(run).groupby(run).cumcount().to_numpy()
+        # Typical level of each run = median of minutes 3-12; compare the first minutes to it
         ref = pd.Series(np.where((pos >= 3) & (pos < 13), bb, np.nan)).groupby(run).transform("median").to_numpy()
         dev = bb - ref
         key = key if isinstance(key, tuple) else (key,)
@@ -46,6 +47,7 @@ def run_start_transients(df: pd.DataFrame, threshold_db: float = 6.0, max_pos: i
             sel = (pos == k) & np.isfinite(dev)
             med = float(np.median(dev[sel])) if sel.sum() else np.nan
             row[f"dev_pos{k}"] = med
+            # Flag this minute position if it is off by more than 6 dB on this recorder
             if row["runs"] >= min_runs and np.isfinite(med) and abs(med) > threshold_db:
                 flagged.append(k)
         row["masked_positions"] = tuple(flagged)
@@ -93,6 +95,7 @@ def build_windows(
     ts = d["timestamp"]
     day = ts.dt.floor("D")
     step = ts.diff().dt.total_seconds().div(60.0)
+    # A window never crosses a station, recorder, day or recording gap
     new_seg = (
         (d["station"] != d["station"].shift())
         | (d[keys[-1]] != d[keys[-1]].shift())
@@ -105,12 +108,12 @@ def build_windows(
     win_key = seg.astype(np.int64) * 100_000 + pos // minutes
     counts = pd.Series(win_key).value_counts()
     sizes = pd.Series(win_key).map(counts).to_numpy()
-    keep = sizes >= min(min_run, minutes)
+    keep = sizes >= min(min_run, minutes)  # also keeps 13-minute duty-cycle runs
     d = d.loc[keep].reset_index(drop=True)
     win_key, pos, seg = win_key[keep], pos[keep] % minutes, seg[keep]
 
     uniq, w_idx = np.unique(win_key, return_inverse=True)
-    X = np.full((len(uniq), minutes, config.N_BANDS), np.nan, dtype=np.float32)
+    X = np.full((len(uniq), minutes, config.N_BANDS), np.nan, dtype=np.float32)  # missing minutes stay NaN, never filled
     X[w_idx, pos] = d[BAND_COLS].to_numpy(dtype=np.float32)
     first_row = np.flatnonzero(pos == 0)
     first = d.iloc[first_row]

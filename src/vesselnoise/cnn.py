@@ -35,6 +35,7 @@ def window_channels(X: np.ndarray) -> np.ndarray:
         med = np.nanmedian(X.reshape(len(X), -1), axis=1)[:, None, None]
         band_med = np.nanmedian(X, axis=1, keepdims=True)
         min_med = np.nanmedian(X, axis=2, keepdims=True)
+    # Mostly relative levels, so a loud station does not look like a ship
     ch = np.stack(
         [(X - med) / 10.0, (X - band_med) / 10.0, (X - min_med) / 10.0, obs.astype(np.float32), (X - 80.0) / 20.0],
         axis=1,
@@ -86,7 +87,7 @@ def _build_net(width: int = 32):
         def __init__(self, c=width):
             super().__init__()
             self.stem = nn.Sequential(nn.Conv2d(5, c, 3, padding=1), nn.GELU())
-            self.b1, self.b2, self.b3 = Block(c, 1), Block(c, 2), Block(c, 4)
+            self.b1, self.b2, self.b3 = Block(c, 1), Block(c, 2), Block(c, 4)  # dilations 1, 2, 4 widen the view
             self.ctx = nn.Sequential(nn.Linear(c, c), nn.GELU(), nn.Linear(c, 2 * c))
             self.b4 = Block(c, 1)
             self.head = nn.Conv2d(c, 1, 1)
@@ -94,10 +95,10 @@ def _build_net(width: int = 32):
         def forward(self, x):
             mask = x[:, 3:4]
             h = self.b3(self.b2(self.b1(self.stem(x))))
-            pooled = (h * mask).sum((2, 3)) / mask.sum((2, 3)).clamp_min(1.0)
+            pooled = (h * mask).sum((2, 3)) / mask.sum((2, 3)).clamp_min(1.0)  # window summary over observed cells
             scale, shift = self.ctx(pooled).chunk(2, dim=1)  # window-level context (FiLM)
             h = h * (1 + scale[:, :, None, None]) + shift[:, :, None, None]
-            return torch.sigmoid(self.head(self.b4(h)))[:, 0]
+            return torch.sigmoid(self.head(self.b4(h)))[:, 0]  # ship fraction per cell, 0 to 1
 
     return CellNet()
 
@@ -156,14 +157,15 @@ class CellCNN:
             for i in range(0, len(xin), self.batch_size):
                 idx = perm[i : i + self.batch_size]
                 xb, wb, tb, yb = xin[idx], w[idx], tgt[idx], yt[idx]
-                if self.time_flip:
+                if self.time_flip:  # augmentation: reverse time
                     flip = torch.rand(len(idx), generator=g) < 0.5
                     xb, wb, tb = xb.clone(), wb.clone(), tb.clone()
                     xb[flip] = xb[flip].flip(2)
                     wb[flip] = wb[flip].flip(1)
                     tb[flip] = tb[flip].flip(1)
                 f = self.net_(xb)
-                share = (f * wb).sum((1, 2))
+                share = (f * wb).sum((1, 2))  # window share = energy-weighted mean of cell fractions
+                # Loss = window-share error + energy-weighted per-cell error
                 loss = ((share - yb) ** 2).mean() + self.cell_weight * ((f - tb) ** 2 * wb).sum((1, 2)).mean()
                 opt.zero_grad()
                 loss.backward()

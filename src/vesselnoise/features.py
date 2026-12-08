@@ -106,6 +106,7 @@ class FeatureBuilder:
                 feats[k] = np.asarray(v, dtype=float)
                 fam[k] = family
 
+        # 82 station-agnostic features: level, variability, spectral shape, passage shape, missingness, excess energy
         mean_db = lin_to_db(_nanmean(lin, axis=1))  # (N, B)
         bb_series = lin_to_db(_nanmean(lin, axis=2))  # (N, T)
         bb_db = lin_to_db(_nanmean(lin, axis=(1, 2)))
@@ -142,6 +143,7 @@ class FeatureBuilder:
             {"wind_proxy": wind_db, "low_db": low_db, "high_db": high_db, "low_minus_high": low_db - high_db, "spectral_slope": slope},
         )
 
+        # Passage shape: peak vs median, rise/fall, peak position (most useful family)
         add("temporal", _shape_features(bb_series, "bb"))
         add("temporal", _shape_features(_group_series_db(lin, _LOW), "low"))
         add("temporal", _shape_features(_group_series_db(lin, _HIGH), "high"))

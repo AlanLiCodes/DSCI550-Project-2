@@ -66,15 +66,16 @@ def audio_to_minute_bands(x: np.ndarray, fs: float, sensitivity_db: float = 0.0,
     n_min = len(x) // (seg * per_min)
     if n_min == 0:
         raise ValueError("recording shorter than one minute")
-    segments = x[: n_min * per_min * seg].reshape(-1, seg)
+    segments = x[: n_min * per_min * seg].reshape(-1, seg)  # 2-second segments
+    # Hann-window power spectrum per segment (the organisers' recipe)
     freqs, psd = periodogram(segments, fs=fs, window="hann", detrend="constant", return_onesided=True, scaling="density", axis=1)
     df = freqs[1] - freqs[0]
     bands = np.full((len(segments), config.N_BANDS), np.nan)
     for k, (lo, hi) in enumerate(zip(config.BAND_LOWER_HZ, config.BAND_UPPER_HZ)):
         sel = (freqs >= lo) & (freqs < hi)
         if hi <= fs / 2 and sel.any():
-            bands[:, k] = psd[:, sel].sum(axis=1) * df
-    return bands.reshape(n_min, per_min, -1).mean(axis=1)
+            bands[:, k] = psd[:, sel].sum(axis=1) * df  # integrate the spectrum over the band
+    return bands.reshape(n_min, per_min, -1).mean(axis=1)  # average 30 segments per minute (linear units)
 
 
 def subtract_own_background(lin: np.ndarray, quantile: float = 0.1):

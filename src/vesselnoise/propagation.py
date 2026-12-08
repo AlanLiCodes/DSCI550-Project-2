@@ -25,6 +25,7 @@ def transmission_loss_db(range_m, f_hz=config.BAND_CENTRES_HZ, spreading: float 
     """TL for every (range, band) pair -> array (len(range_m), len(f_hz))."""
     r = np.maximum(np.atleast_1d(np.asarray(range_m, dtype=float)), 1.0)[:, None]
     alpha = thorp_absorption_db_per_km(f_hz)[None, :]
+    # Spreading loss + absorption (high frequencies fade faster with distance)
     return spreading * np.log10(r) + alpha * r / 1000.0
 
 

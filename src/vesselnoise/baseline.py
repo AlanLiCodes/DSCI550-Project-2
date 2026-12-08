@@ -75,6 +75,7 @@ class ExcessEnergyBaseline:
         lin = db_to_lin(X)
         bg = self.background(X, meta)[:, None, :]
         thr = 10.0 ** (self.threshold_db / 10.0)
+        # Background = the window's quietest minutes; energy well above it counts as ship
         excess = np.where(lin > bg * thr, lin - bg, 0.0)
         num = masked_sum(excess, axis=(1, 2))
         den = masked_sum(lin, axis=(1, 2))

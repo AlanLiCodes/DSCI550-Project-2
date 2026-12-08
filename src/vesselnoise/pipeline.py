@@ -68,6 +68,7 @@ def build_experiment(
     """
     mix_kwargs = mix_kwargs or {}
     n_mix = n_mix or {"train": 20000, "val": 5000, "test": 5000}
+    # Split BEFORE mixing, so no day or ship appears in two splits (no leakage)
     bg_split = chronological_split(meta_bg, fracs, buffer_days)
     ref_split = assign_reference_splits(refs, fracs, seed)
     splits = {}
@@ -82,6 +83,7 @@ def build_experiment(
             rs = [r for r in refs if ref_filter[s](r)]
         kw = dict(mix_kwargs)
         meta_s = meta_bg.loc[m].reset_index(drop=True)
+        # Hard negatives: training split only
         if s == "train" and hard_negatives > 0:
             kw["bg_weights"], _ = hard_negative_weights(X_bg[m], meta_s, rs, mix_kwargs, strength=hard_negatives, seed=seed)
         out = make_mixtures(
@@ -90,6 +92,7 @@ def build_experiment(
         )
         splits[s] = SplitData(*out[:4], cells=out[4] if len(out) == 5 else None)
     tr = bg_split == "train"
+    # Feature statistics are fitted on training data only
     fb = FeatureBuilder(station_aware=station_aware).fit(
         X_bg[tr], meta_bg.loc[tr].reset_index(drop=True), X_tune=splits["train"].X, y_tune=splits["train"].y, meta_tune=splits["train"].info
     )
@@ -248,6 +251,7 @@ def hard_negative_weights(X_bg, meta_bg, refs, mix_kwargs=None, strength=10.0, n
     fold_of = dict(zip(uk, rng.integers(0, folds, size=len(uk))))
     fold = keys.map(fold_of).to_numpy()
     pred = np.zeros(len(X_bg))
+    # Each fold: train a quick model on the other station-days, predict this fold's clean windows
     for f in range(folds):
         tr, te = fold != f, fold == f
         mtr = meta_bg.loc[tr].reset_index(drop=True)
@@ -255,6 +259,7 @@ def hard_negative_weights(X_bg, meta_bg, refs, mix_kwargs=None, strength=10.0, n
         fb = FeatureBuilder(station_aware=False).fit(X_bg[tr], mtr)
         mdl = HistGradientBoostingRegressor(max_iter=200, learning_rate=0.08, random_state=seed).fit(fb.transform(Xm, info), y)
         pred[te] = np.clip(mdl.predict(fb.transform(X_bg[te], meta_bg.loc[te].reset_index(drop=True))), 0, 1)
+    # Wrongly flagged clean windows are drawn more often (weight = 1 + strength x prediction)
     return 1.0 + strength * pred, pred
 
 
@@ -281,6 +286,7 @@ def fit_final_and_predict(
     if hard_negatives > 0:
         mix_kwargs["bg_weights"], _ = hard_negative_weights(X_bg, meta_bg, refs, mix_kwargs, strength=hard_negatives, seed=seed)
     need_cnn = model_name in ("cnn", "ensemble_gb_cnn")
+    # Fresh mixtures from all non-buffer days; Test.csv is only used for prediction below
     out = make_mixtures(X_bg, meta_bg, refs, n_train, seed=seed + 7, atb_sampler=atb_sampler, return_cells=need_cnn, **mix_kwargs)
     X, y, pres, info = out[:4]
     preds = []
@@ -300,8 +306,9 @@ def fit_final_and_predict(
     if need_cnn:
         from .cnn import CellCNN
 
+        # Final per-cell CNN: train on mixtures + cell targets, then predict the test windows
         cnn = CellCNN(seed=seed, **(cnn_kwargs or {})).fit(X, y, out[4])
         preds.append(cnn.predict(X_test))
         parts.append(CNNPart(cnn))
     share = np.clip(np.mean(preds, axis=0), 0.0, 1.0)
-    return share, share.copy()
+    return share, share.copy()  # evidence score = predicted share
