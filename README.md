@@ -102,6 +102,48 @@ Outputs go to `--out`:
 - `results.csv`, breakdowns, `ablations.csv`, `loso*.csv`, `source_shift.csv`, `residual_autocorr.csv`
 - `submission.csv`, written in the exact `ID,share_added_vessel,score_added_vessel` format and checked to be finite and in [0, 1]
 - `run_summary.json`
+- with `--save-model`: `model.pkl`, `eval_model.pkl` and `holdout.npz` (see [Demo](#demo))
+
+## Demo
+
+The full pipeline takes about 40 minutes for v6. `scripts/demo.py` instead loads a saved model,
+scores it and predicts Test.csv in under 10 seconds, with no retraining and no mixture building.
+
+**Once, ahead of time:** add `--save-model` to the v6 command and write to its own folder
+(about 40 minutes on 2 CPUs):
+
+```bash
+python scripts/run_pipeline.py --records data/South_African_Real_Acoustics --test data/Test.csv \
+    --refs-vtuad data/references/vtuad --gain-aug 10 --tilt-aug 6 --ref-tilt-aug 6 --ref-jitter 1 \
+    --busy-p 0.4 --busy-atb=-15,5 --hard-negatives 30 --cnn --final-model cnn \
+    --save-model --out outputs/v6_demo
+```
+
+This saves three files next to the usual outputs:
+
+| File | Contents |
+|---|---|
+| `model.pkl` | The submission model, trained on all non-buffer background days |
+| `eval_model.pkl` | The same model type trained on the training split only |
+| `holdout.npz` | The 5,000 local-test mixtures (held-out days and vessels) with their labels |
+
+**The demo:**
+
+```bash
+python scripts/demo.py --model-dir outputs/v6_demo            # --top 10 shows more windows
+```
+
+1. **Score:** `eval_model.pkl` on `holdout.npz`: 1 − RMSE, bias, the constant baseline and a
+   per-site breakdown. The submission model is not scored here, because it also trained on the
+   local-test days.
+2. **Predict:** `model.pkl` on Test.csv (or any file in the same format via `--test`). Writes
+   `demo_submission.csv`, prints summary statistics and the windows most likely to contain an added
+   vessel, and checks the predictions against the pipeline's `submission.csv`.
+
+Result for `outputs/v6_demo`: held-out score **0.853** (constant baseline 0.766), the same as the
+original v6 run. Test predictions match its `submission.csv` (correlation 1.0, mean share 0.169),
+so this is the model that scored 0.7835 on the leaderboard. Test labels are hidden, so the
+leaderboard score is the only real test score; 0.853 is measured on simulated mixtures.
 
 ## What the real files look like (and what the code does about it)
 
@@ -145,6 +187,7 @@ Nyquist set to NaN.
 | `splits.py` | Per-station chronological 60/20/20 day blocks with one-day buffers; each vessel in exactly one split; LOSO; residual autocorrelation |
 | `metrics.py` | 1 − RMSE, breakdowns, day-block bootstrap, ROC/PR AUC, the AIS contrast helper |
 | `pipeline.py` | Orchestration: build experiment → evaluate → ablations / LOSO / source shift → final fit |
+| `bundle.py` | Saving and loading trained models (`--save-model`, `scripts/demo.py`) |
 
 ### Leakage rules enforced in code
 

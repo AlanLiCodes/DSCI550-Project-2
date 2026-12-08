@@ -31,6 +31,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from vesselnoise import config  # noqa: E402
+from vesselnoise.bundle import CNNPart, ModelBundle, TabularPart  # noqa: E402
 from vesselnoise.data import load_records, load_test, standardise  # noqa: E402
 from vesselnoise.pipeline import (  # noqa: E402
     build_experiment,
@@ -85,6 +86,9 @@ def parse_args():
     ap.add_argument("--ablations", action="store_true")
     ap.add_argument("--final-model", default="auto",
                     help="model for the submission: hist_gb, random_forest, ridge, cnn, ensemble_gb_cnn, or auto (best by blocked CV)")
+    ap.add_argument("--save-model", action="store_true",
+                    help="save the final model (model.pkl), the same model type trained on the train split only "
+                         "(eval_model.pkl) and the held-out local-test mixtures (holdout.npz) for scripts/demo.py")
     ap.add_argument("--fast", action="store_true", help="smaller models / fewer trees")
     ap.add_argument("--seed", type=int, default=config.SEED)
     ap.add_argument("--out", default="outputs/run")
@@ -104,6 +108,37 @@ def load_refs(args):
         refs = synthetic_reference_set(seed=args.seed)
     print(f"[refs] {len(refs)} passages: " + ", ".join(f"{s}={n}" for s, n in pd.Series([r.source for r in refs]).value_counts().items()))
     return refs
+
+
+def save_models(out, final, parts, exp, fitted, drop, args):
+    """Write model.pkl (submission model), eval_model.pkl (train-split model) and holdout.npz.
+
+    The submission model is trained on every non-buffer day, including the local-test
+    days, so it must not be scored on holdout.npz. eval_model.pkl is the same model type
+    trained on the train split only, which is what the local-test score refers to.
+    """
+    from vesselnoise.features import columns_for
+
+    info = {"final_model": final, "args": {k: v for k, v in vars(args).items()}}
+    ModelBundle(final, parts, {**info, "trained_on": "all non-buffer background days"}).save(out / "model.pkl")
+    cols = columns_for(exp.splits["train"].F, drop)
+    names = {"ensemble_gb_cnn": ["hist_gb", "cnn"]}.get(final, [final])
+    eval_parts = []
+    for n in names:
+        if n == "cnn":
+            eval_parts.append(CNNPart(fitted["cnn"]))
+        elif n == "excess_baseline":
+            eval_parts.append(TabularPart(exp.features, cols, None))
+        elif n in fitted:
+            eval_parts.append(TabularPart(exp.features, cols, fitted[n]))
+    if len(eval_parts) == len(names):
+        ModelBundle(final, eval_parts, {**info, "trained_on": "train split only"}).save(out / "eval_model.pkl")
+    d = exp.splits["test"]
+    np.savez_compressed(
+        out / "holdout.npz", X=d.X, y=d.y, present=d.present,
+        station=d.info["station"].astype(str).to_numpy(), day=pd.to_datetime(d.info["day"]).dt.strftime("%Y-%m-%d").to_numpy(),
+    )
+    print(f"[save-model] {out / 'model.pkl'}, {out / 'eval_model.pkl'}, {out / 'holdout.npz'}")
 
 
 def main():
@@ -224,11 +259,15 @@ def main():
         if final in ("constant", "presence_logreg"):
             final = "hist_gb"
         keep = exp.bg_split != "buffer"
+        parts = []
         share, score = fit_final_and_predict(
             X_bg[keep], meta_bg.loc[keep].reset_index(drop=True), refs, X_test, meta_test,
             model_name=final, n_train=args.n_train + args.n_val, seed=args.seed, fast=args.fast,
             drop_families=drop, mix_kwargs=mix_kwargs, hard_negatives=args.hard_negatives, cnn_kwargs=cnn_kwargs,
+            parts_out=parts,
         )
+        if args.save_model:
+            save_models(out, final, parts, exp, fitted, drop, args)
         sub = pd.DataFrame({id_name: meta_test["window_id"].to_numpy(), config.TARGET_SHARE: share, config.TARGET_SCORE: score})
         if args.sample_submission:
             ss = pd.read_csv(args.sample_submission)

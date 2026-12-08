@@ -113,6 +113,22 @@ class CellCNN:
         self.threads, self.verbose = threads, verbose
         self.history_: list = []
 
+    # The network classes are built inside _build_net, so plain pickle cannot store
+    # them; save the weights instead and rebuild the network on load.
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        if "net_" in state:
+            state["net_"] = {k: v.detach().cpu().clone() for k, v in self.net_.state_dict().items()}
+        return state
+
+    def __setstate__(self, state):
+        weights = state.get("net_")
+        self.__dict__.update(state)
+        if weights is not None:
+            self.net_ = _build_net(self.width)
+            self.net_.load_state_dict(weights)
+            self.net_.eval()
+
     def _tensors(self, X):
         import torch
 

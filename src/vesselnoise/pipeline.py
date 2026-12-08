@@ -261,6 +261,7 @@ def hard_negative_weights(X_bg, meta_bg, refs, mix_kwargs=None, strength=10.0, n
 def fit_final_and_predict(
     X_bg, meta_bg, refs, X_test, meta_test, model_name="hist_gb", n_train=25000, seed=config.SEED,
     atb_sampler=None, fast=False, drop_families=(), mix_kwargs=None, hard_negatives=0.0, cnn_kwargs=None,
+    parts_out: list | None = None,
 ):
     """Train on mixtures from all non-test background windows and predict the competition test set.
 
@@ -269,7 +270,12 @@ def fit_final_and_predict(
     for inference. Features are station-agnostic unless the test metadata carries a
     station column. Returns (share, score); the evidence score is the predicted
     share itself (the separate presence classifier was at chance on the leaderboard).
+    ``parts_out``: if a list is given, the fitted models are appended to it as
+    ``bundle`` parts so they can be saved and reused without retraining.
     """
+    from .bundle import CNNPart, TabularPart
+
+    parts = parts_out if parts_out is not None else []
     station_aware = "station" in meta_test.columns
     mix_kwargs = dict(mix_kwargs or {})
     if hard_negatives > 0:
@@ -285,12 +291,17 @@ def fit_final_and_predict(
         F, Ft = F[cols], fb.transform(X_test, meta_test)[cols]
         if model_name == "excess_baseline":
             preds.append(Ft["excess_share"].to_numpy())
+            parts.append(TabularPart(fb, cols, None))
         else:
             tree = "hist_gb" if model_name == "ensemble_gb_cnn" else model_name
-            preds.append(predict_clipped(regressors(seed, fast=fast)[tree].fit(F, y), Ft))
+            mdl = regressors(seed, fast=fast)[tree].fit(F, y)
+            preds.append(predict_clipped(mdl, Ft))
+            parts.append(TabularPart(fb, cols, mdl))
     if need_cnn:
         from .cnn import CellCNN
 
-        preds.append(CellCNN(seed=seed, **(cnn_kwargs or {})).fit(X, y, out[4]).predict(X_test))
+        cnn = CellCNN(seed=seed, **(cnn_kwargs or {})).fit(X, y, out[4])
+        preds.append(cnn.predict(X_test))
+        parts.append(CNNPart(cnn))
     share = np.clip(np.mean(preds, axis=0), 0.0, 1.0)
     return share, share.copy()
